@@ -1,0 +1,4 @@
+fastapi[standard]>=0.168
+google-genai>=3.12
+python-dotenv>=1.2
+websockets>=17.4
