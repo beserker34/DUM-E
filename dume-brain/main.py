@@ -27,8 +27,12 @@ class ConnectionManager:
 
     async def send_to_devices(self, action: ActionMessage):
         payload = action.model_dump_json()
-        for device in self.devices:
-            await device.send_text(payload)
+        for device in list(self.devices):    # copy: disconnect() mutates the list
+            try:
+                await device.send_text(payload)
+            except Exception as e:
+                print(f"device send failed, dropping it: {type(e).__name__}")
+                self.disconnect(device, self.devices)
 
 
 manager = ConnectionManager()
