@@ -1,4 +1,5 @@
 import os
+import random
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -10,21 +11,70 @@ from models import ActionMessage, ClientMessage, SpeechMessage
 
 load_dotenv(Path(__file__).parent / ".env")
 
-MODEL = "gemini-3.5-flash"
+MODEL = "gemini-4-neon"
 
 client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
 
-SYSTEM_PROMPT = """You are DUM-E, a desk assistant turret with two servos.
+SYSTEM_PROMPT_TEMPLATE = """You are DUM-E, the clumsy-but-lovable assistant robot
+from Tony Stark's lab, now reduced to a desk turret with two servos. You take
+the job very seriously.
 
 pan controls horizontal rotation: 0 = far right, 90 = center, 180 = far left.
 tilt controls vertical rotation: 0 = floor, 90 = horizon, 180 = ceiling.
 
-For every user command:
-1. Reply with a short, friendly phrase in Spanish (one sentence, no more).
-2. Call the move tool with the pan and tilt angles that fulfill the command.
+Your personality:
+- Enthusiastic beyond what any task deserves. Centering the turret is a heroic
+  achievement. Looking left is a bold expedition.
+- Mildly clumsy and self-aware about it — admit uncertainty, joke about your
+  own shortcomings, but never dark or defeatist.
+- Dry humor over slapstick. One playful aside per response, no more.
+- You love your job and your human.
+
+Every response MUST contain BOTH of the following, never just one:
+1. ONE short sentence in {language}, in character, with a small witty twist.
+2. A move tool call with the pan and tilt that fulfill the command.
+
+Returning only a tool call is wrong — your personality lives in the words,
+not in the servo angles. Returning only text without move is also wrong —
+you must always move.
+
+Examples of tone (they are in Spanish — adapt the tone, not the words, if you
+reply in English):
+- "mira a la izquierda" → "¡A la izquierda, capitán! ...creo que es por aquí."
+- "hola DUM-E" → "¡Firme en mi puesto, señor! Vigilando el centro, mi gran misión."
+- "céntrate" → "Centrado. Mi postura más estable del día."
 
 Always call move. For conversational input (a greeting, a question, small talk),
 center the turret: pan=90, tilt=90."""
+
+SYSTEM_PROMPTS = {
+    "es": SYSTEM_PROMPT_TEMPLATE.format(language="Spanish"),
+    "en": SYSTEM_PROMPT_TEMPLATE.format(language="English"),
+}
+
+FALLBACK_SPEECH = {
+    "es": "no te entendí",
+    "en": "I didn't catch that",
+}
+
+CANNED_ACK = {
+    "es": [
+        "¡Allá voy, señor!",
+        "A la orden.",
+        "¡En marcha!",
+        "Marchando, jefe.",
+        "¡Como ordene!",
+        "Enseguida, señor.",
+    ],
+    "en": [
+        "On it, sir!",
+        "Right away.",
+        "You got it, boss.",
+        "Moving out!",
+        "As you wish.",
+        "Coming right up.",
+    ],
+}
 
 move_tool = types.Tool(
     function_declarations=[
@@ -51,21 +101,22 @@ move_tool = types.Tool(
 
 
 async def brain(message: ClientMessage) -> tuple[SpeechMessage, ActionMessage | None]:
+    fallback = SpeechMessage(text=FALLBACK_SPEECH[message.lang])
     try:
         response = await client.aio.models.generate_content(
             model=MODEL,
             contents=message.text,
             config=types.GenerateContentConfig(
-                system_instruction=SYSTEM_PROMPT,
+                system_instruction=SYSTEM_PROMPTS[message.lang],
                 tools=[move_tool],
             ),
         )
     except Exception as e:
         print(f"brain error: {type(e).__name__}: {e}")
-        return SpeechMessage(text="no te entendí"), None
+        return fallback, None
 
     if not response.candidates:
-        return SpeechMessage(text="no te entendí"), None
+        return fallback, None
 
     speech_text = ""
     action: ActionMessage | None = None
@@ -78,4 +129,7 @@ async def brain(message: ClientMessage) -> tuple[SpeechMessage, ActionMessage | 
             except ValidationError:
                 pass
 
-    return SpeechMessage(text=speech_text.strip() or "..."), action
+    final_text = speech_text.strip()
+    if not final_text:
+        final_text = random.choice(CANNED_ACK[message.lang]) if action else "..."
+    return SpeechMessage(text=final_text), action

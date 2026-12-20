@@ -1,8 +1,11 @@
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 
 class ClientMessage(BaseModel):
     text: str
+    lang: Literal["es", "en"] = "es"
 
 
 class SpeechMessage(BaseModel):
