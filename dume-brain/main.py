@@ -1,6 +1,7 @@
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from pydantic import ValidationError
 
+from brain import brain
 from models import ActionMessage, ClientMessage, SpeechMessage, TelemetryMessage
 
 app = FastAPI()
@@ -28,10 +29,6 @@ class ConnectionManager:
 manager = ConnectionManager()
 
 
-def fake_brain(message: ClientMessage) -> tuple[SpeechMessage, ActionMessage]:
-    return SpeechMessage(text="entendido"), ActionMessage(pan=90, tilt=45)
-
-
 @app.get("/")
 def root():
     return {"status": "dume-brain alive"}
@@ -50,9 +47,10 @@ async def client_ws(websocket: WebSocket):
                     SpeechMessage(text="no te entendí").model_dump_json()
                 )
                 continue
-            speech, action = fake_brain(message)
+            speech, action = await brain(message)
             await websocket.send_text(speech.model_dump_json())
-            await manager.send_to_devices(action)
+            if action is not None:
+                await manager.send_to_devices(action)
     except WebSocketDisconnect:
         manager.disconnect(websocket, manager.clients)
         print(f"client disconnected, {len(manager.clients)} remaining")
