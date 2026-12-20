@@ -117,15 +117,18 @@ async def brain(message: ClientMessage) -> tuple[SpeechMessage, ActionMessage | 
 
     if not response.candidates:
         return fallback, None
+    candidate = response.candidates[0]
+    if not candidate.content or not candidate.content.parts:    # safety or max-tokens cutoff
+        return fallback, None
 
     speech_text = ""
     action: ActionMessage | None = None
-    for part in response.candidates[0].content.parts:
+    for part in candidate.content.parts:
         if part.text:
             speech_text += part.text
         if part.function_call and part.function_call.name == "move":
             try:
-                action = ActionMessage(**part.function_call.args)
+                action = ActionMessage(**(part.function_call.args or {}))
             except ValidationError:
                 pass
 
