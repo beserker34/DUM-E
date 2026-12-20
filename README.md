@@ -3,8 +3,8 @@
 A desk assistant that listens, thinks and moves — built in stages, from a
 pan-tilt camera turret into a voice-driven articulated arm.
 
-**Status:** Phase 2 of 4 complete — backend wired to Gemini with tool calling
-to drive the turret. Hardware not connected yet.
+**Status:** Phase 2 of 4 complete, with a bilingual browser client that talks
+back in character. Hardware not connected yet.
 
 ## Architecture
 
@@ -68,21 +68,15 @@ source .venv/bin/activate
 python simulator.py
 ```
 
-Then send a command from the browser console:
-
-```javascript
-const cli = new WebSocket("ws://127.0.0.1:8000/ws/client");
-cli.onmessage = (e) => console.log("brain:", e.data);
-cli.onopen = () => cli.send(JSON.stringify({ text: "look left" }));
-```
-
-The brain replies with speech, the simulator prints the action it received,
-and sends telemetry back to the server.
+Then open `http://127.0.0.1:8000` in a Chromium-based browser. The page has
+a push-to-talk mic button (hold while speaking), a text input as fallback,
+and a Spanish/English toggle. DUM-E replies in voice, the simulator prints
+the action it received, and sends telemetry back to the server.
 
 ## Roadmap
 
 - [x] **Phase 1** — FastAPI skeleton, WebSocket endpoints, Pydantic contract, fake brain, Python ESP32 simulator
-- [x] **Phase 2** — real LLM with tool calling
+- [x] **Phase 2** — real LLM with tool calling, bilingual voice client, DUM-E personality
 - [ ] **Phase 3** — firmware and servos
 - [ ] **Phase 4** — articulated arm
 
