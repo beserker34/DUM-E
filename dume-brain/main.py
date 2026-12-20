@@ -1,4 +1,7 @@
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from pydantic import ValidationError
+
+from models import ActionMessage, ClientMessage, SpeechMessage, TelemetryMessage
 
 app = FastAPI()
 
@@ -16,12 +19,17 @@ class ConnectionManager:
         if websocket in target_list:    # guard: removing a missing item raises ValueError
             target_list.remove(websocket)
 
-    async def send_to_devices(self, text: str):
+    async def send_to_devices(self, action: ActionMessage):
+        payload = action.model_dump_json()
         for device in self.devices:
-            await device.send_text(text)
+            await device.send_text(payload)
 
 
 manager = ConnectionManager()
+
+
+def fake_brain(message: ClientMessage) -> tuple[SpeechMessage, ActionMessage]:
+    return SpeechMessage(text="entendido"), ActionMessage(pan=90, tilt=45)
 
 
 @app.get("/")
@@ -34,9 +42,17 @@ async def client_ws(websocket: WebSocket):
     await manager.connect(websocket, manager.clients)
     try:
         while True:
-            text = await websocket.receive_text()
-            await websocket.send_text(f"received: {text}")
-            await manager.send_to_devices(f"action: {text}")
+            raw = await websocket.receive_text()
+            try:
+                message = ClientMessage.model_validate_json(raw)
+            except ValidationError:
+                await websocket.send_text(
+                    SpeechMessage(text="no te entendí").model_dump_json()
+                )
+                continue
+            speech, action = fake_brain(message)
+            await websocket.send_text(speech.model_dump_json())
+            await manager.send_to_devices(action)
     except WebSocketDisconnect:
         manager.disconnect(websocket, manager.clients)
         print(f"client disconnected, {len(manager.clients)} remaining")
@@ -47,8 +63,13 @@ async def device_ws(websocket: WebSocket):
     await manager.connect(websocket, manager.devices)
     try:
         while True:
-            text = await websocket.receive_text()
-            print(f"telemetry: {text}")
+            raw = await websocket.receive_text()
+            try:
+                telemetry = TelemetryMessage.model_validate_json(raw)
+            except ValidationError as e:
+                print(f"invalid telemetry: {e}")
+                continue
+            print(f"telemetry: pan={telemetry.pan}, tilt={telemetry.tilt}")
     except WebSocketDisconnect:
         manager.disconnect(websocket, manager.devices)
         print(f"device disconnected, {len(manager.devices)} remaining")
