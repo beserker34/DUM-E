@@ -3,8 +3,8 @@
 A desk assistant that listens, thinks and moves — built in stages, from a
 pan-tilt camera turret into a voice-driven articulated arm.
 
-**Status:** Phase 1 of 4 complete — backend skeleton with validated routing
-and a Python ESP32 simulator. Hardware not connected yet.
+**Status:** Phase 2 of 4 complete — backend wired to Gemini with tool calling
+to drive the turret. Hardware not connected yet.
 
 ## Architecture
 
@@ -39,9 +39,18 @@ every open browser tab.
 
 ## Stack
 
-Python · FastAPI · WebSockets · Pydantic
+Python · FastAPI · WebSockets · Pydantic · Gemini
 
 ## Running it
+
+Get a Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey)
+and put it in `dume-brain/.env`:
+
+```
+GEMINI_API_KEY=your_key_here
+```
+
+Then start the server:
 
 ```bash
 cd dume-brain
@@ -73,7 +82,7 @@ and sends telemetry back to the server.
 ## Roadmap
 
 - [x] **Phase 1** — FastAPI skeleton, WebSocket endpoints, Pydantic contract, fake brain, Python ESP32 simulator
-- [ ] **Phase 2** — real LLM with tool calling
+- [x] **Phase 2** — real LLM with tool calling
 - [ ] **Phase 3** — firmware and servos
 - [ ] **Phase 4** — articulated arm
 
