@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>DUM-E</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #0e0e10;
+      color: #eee;
+      display: flex;
+      flex-direction: column;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      gap: 1rem;
+      padding: 1rem;
+      border-bottom: 1px solid #222;
+    }
+    header h1 {
+      font-size: 1.1rem;
+      font-weight: 600;
+      letter-spacing: 0.1em;
+    }
+    .status {
+      padding: 0.25rem 0.6rem;
+      background: #222;
+      border-radius: 1rem;
+      font-size: 0.75rem;
+      color: #999;
+      margin-right: auto;
+    }
+    .status.ready { color: #8c8; }
+    .status.listening { color: #fc8; }
+    .status.error { color: #f88; }
+    .lang-toggle { display: flex; }
+    .lang-toggle button {
+      background: #1a1a1c;
+      color: #777;
+      border: 1px solid #2a2a2c;
+      padding: 0.35rem 0.7rem;
+      cursor: pointer;
+      font-family: inherit;
+      font-size: 0.85rem;
+    }
+    .lang-toggle button:first-child { border-radius: 0.25rem 0 0 0.25rem; }
+    .lang-toggle button:last-child { border-radius: 0 0.25rem 0.25rem 0; border-left: 0; }
+    .lang-toggle button.active {
+      background: #3a3a6f;
+      color: #fff;
+      border-color: #4a4a8f;
+    }
+    main {
+      flex: 1;
+      overflow-y: auto;
+      padding: 1rem;
+    }
+    #log .line {
+      margin-bottom: 0.5rem;
+      font-family: ui-monospace, "SF Mono", Consolas, monospace;
+      font-size: 0.9rem;
+      line-height: 1.5;
+    }
+    #log .me::before { content: "› "; color: #88f; }
+    #log .me { color: #cce; }
+    #log .dum::before { content: "DUM-E "; color: #fc8; font-weight: 600; }
+    #log .dum { color: #eed; }
+    #log .sys { color: #666; font-style: italic; }
+    footer {
+      padding: 1rem;
+      border-top: 1px solid #222;
+      display: flex;
+      flex-direction: column;
+      gap: 0.75rem;
+    }
+    #mic {
+      padding: 1.2rem;
+      background: #1a1a1c;
+      color: #ddd;
+      border: 1px solid #2a2a2c;
+      font-size: 1rem;
+      font-family: inherit;
+      cursor: pointer;
+      border-radius: 0.5rem;
+      user-select: none;
+      transition: background 0.1s;
+    }
+    #mic:disabled { opacity: 0.4; cursor: not-allowed; }
+    #mic.listening {
+      background: #6f2a2a;
+      border-color: #8f3a3a;
+      animation: pulse 1s ease-in-out infinite;
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.65; }
+    }
+    #text-form { display: flex; gap: 0.5rem; }
+    #text-input {
+      flex: 1;
+      padding: 0.6rem;
+      background: #1a1a1c;
+      color: #eee;
+      border: 1px solid #2a2a2c;
+      font-family: inherit;
+      border-radius: 0.3rem;
+    }
+    #text-form button {
+      padding: 0.6rem 1rem;
+      background: #3a3a6f;
+      color: #fff;
+      border: none;
+      cursor: pointer;
+      border-radius: 0.3rem;
+      font-family: inherit;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>DUM-E</h1>
+    <div class="status" id="status">connecting</div>
+    <div class="lang-toggle">
+      <button id="lang-es" class="active">ES</button>
+      <button id="lang-en">EN</button>
+    </div>
+  </header>
+
+  <main>
+    <div id="log"></div>
+  </main>
+
+  <footer>
+    <button id="mic">hold to talk</button>
+    <form id="text-form">
+      <input id="text-input" placeholder="or type a command and press enter" autocomplete="off">
+      <button type="submit">send</button>
+    </form>
+  </footer>
+
+  <script>
+    const statusEl = document.getElementById('status');
+    const logEl = document.getElementById('log');
+    const micBtn = document.getElementById('mic');
+    const textForm = document.getElementById('text-form');
+    const textInput = document.getElementById('text-input');
+    const langES = document.getElementById('lang-es');
+    const langEN = document.getElementById('lang-en');
+
+    let currentLang = 'es';
+    let ws = null;
+    let recognition = null;
+    let isListening = false;
+
+    function setStatus(text, cls) {
+      statusEl.textContent = text;
+      statusEl.className = 'status' + (cls ? ' ' + cls : '');
+    }
+
+    function addLine(who, text) {
+      const div = document.createElement('div');
+      div.className = 'line ' + who;
+      div.textContent = text;
+      logEl.appendChild(div);
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+
+    function connect() {
+      const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      ws = new WebSocket(`${proto}//${location.host}/ws/client`);
+      ws.onopen = () => setStatus('ready', 'ready');
+      ws.onclose = () => {
+        setStatus('disconnected', 'error');
+        setTimeout(connect, 2000);
+      };
+      ws.onmessage = (e) => {
+        try {
+          const msg = JSON.parse(e.data);
+          addLine('dum', msg.text);
+          speak(msg.text);
+        } catch (err) {
+          addLine('sys', 'bad message from server');
+        }
+      };
+    }
+
+    function send(text) {
+      const trimmed = text.trim();
+      if (!trimmed) return;
+      if (!ws || ws.readyState !== WebSocket.OPEN) {
+        setStatus('not connected', 'error');
+        return;
+      }
+      addLine('me', trimmed);
+      ws.send(JSON.stringify({ text: trimmed, lang: currentLang }));
+    }
+
+    textForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      send(textInput.value);
+      textInput.value = '';
+    });
+
+    function setLang(lang) {
+      currentLang = lang;
+      langES.classList.toggle('active', lang === 'es');
+      langEN.classList.toggle('active', lang === 'en');
+      if (recognition) recognition.lang = lang === 'es' ? 'es-ES' : 'en-US';
+    }
+    langES.addEventListener('click', () => setLang('es'));
+    langEN.addEventListener('click', () => setLang('en'));
+
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    let sessionText = '';
+    if (SR) {
+      recognition = new SR();
+      recognition.continuous = true;    // keep listening across pauses while button is held
+      recognition.interimResults = false;
+      recognition.lang = 'es-ES';
+
+      recognition.onresult = (e) => {
+        for (let i = e.resultIndex; i < e.results.length; i++) {
+          if (e.results[i].isFinal) {
+            sessionText += e.results[i][0].transcript + ' ';
+          }
+        }
+      };
+      recognition.onerror = (e) => setStatus('mic: ' + e.error, 'error');
+      recognition.onend = () => {
+        isListening = false;
+        micBtn.classList.remove('listening');
+        const text = sessionText.trim();
+        sessionText = '';
+        if (text) send(text);
+        if (statusEl.textContent === 'listening') setStatus('ready', 'ready');
+      };
+
+      const startListening = () => {
+        if (isListening) return;
+        sessionText = '';
+        try {
+          recognition.start();
+          isListening = true;
+          micBtn.classList.add('listening');
+          setStatus('listening', 'listening');
+        } catch (err) {
+          setStatus('mic error', 'error');
+        }
+      };
+      const stopListening = () => {
+        if (!isListening) return;
+        recognition.stop();
+      };
+
+      micBtn.addEventListener('mousedown', startListening);
+      micBtn.addEventListener('mouseup', stopListening);
+      micBtn.addEventListener('mouseleave', stopListening);
+      micBtn.addEventListener('touchstart', (e) => { e.preventDefault(); startListening(); });
+      micBtn.addEventListener('touchend', (e) => { e.preventDefault(); stopListening(); });
+    } else {
+      micBtn.disabled = true;
+      micBtn.textContent = 'mic not supported in this browser';
+    }
+
+    function speak(text) {
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.lang = currentLang === 'es' ? 'es-ES' : 'en-US';
+      speechSynthesis.speak(utterance);
+    }
+
+    connect();
+  </script>
+</body>
+</html>

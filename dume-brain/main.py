@@ -1,8 +1,13 @@
+from pathlib import Path
+
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 
 from brain import brain
 from models import ActionMessage, ClientMessage, SpeechMessage, TelemetryMessage
+
+STATIC_DIR = Path(__file__).parent / "static"
 
 app = FastAPI()
 
@@ -29,8 +34,8 @@ class ConnectionManager:
 manager = ConnectionManager()
 
 
-@app.get("/")
-def root():
+@app.get("/health")
+def health():
     return {"status": "dume-brain alive"}
 
 
@@ -71,3 +76,6 @@ async def device_ws(websocket: WebSocket):
     except WebSocketDisconnect:
         manager.disconnect(websocket, manager.devices)
         print(f"device disconnected, {len(manager.devices)} remaining")
+
+
+app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="static")
