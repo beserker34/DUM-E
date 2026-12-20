@@ -3,7 +3,8 @@
 A desk assistant that listens, thinks and moves — built in stages, from a
 pan-tilt camera turret into a voice-driven articulated arm.
 
-**Status:** Phase 1 of 4 — backend skeleton working. Hardware not connected yet.
+**Status:** Phase 1 of 4 complete — backend skeleton with validated routing
+and a Python ESP32 simulator. Hardware not connected yet.
 
 ## Architecture
 
@@ -38,7 +39,7 @@ every open browser tab.
 
 ## Stack
 
-Python · FastAPI · WebSockets · Pydantic · Docker
+Python · FastAPI · WebSockets · Pydantic
 
 ## Running it
 
@@ -50,26 +51,31 @@ pip install -r requirements.txt
 fastapi dev main.py
 ```
 
-Open `http://127.0.0.1:8000` and connect from the browser console:
+In a second terminal, run the fake ESP32:
 
-```javascript
-// device
-const dev = new WebSocket("ws://127.0.0.1:8000/ws/device");
-dev.onmessage = (e) => console.log("device received:", e.data);
-
-// client
-const cli = new WebSocket("ws://127.0.0.1:8000/ws/client");
-cli.onopen = () => cli.send("look left");
+```bash
+cd dume-brain
+source .venv/bin/activate
+python simulator.py
 ```
 
-The message typed into the client arrives at the device.
+Then send a command from the browser console:
+
+```javascript
+const cli = new WebSocket("ws://127.0.0.1:8000/ws/client");
+cli.onmessage = (e) => console.log("brain:", e.data);
+cli.onopen = () => cli.send(JSON.stringify({ text: "look left" }));
+```
+
+The brain replies with speech, the simulator prints the action it received,
+and sends telemetry back to the server.
 
 ## Roadmap
 
-- [x] **Phase 1** — FastAPI skeleton, WebSocket endpoints, connection manager
-- [ ] **Phase 2** — LLM with tool calling, strict Pydantic validation
-- [ ] **Phase 3** — real-time voice (STT in, TTS out)
-- [ ] **Phase 4** — containerised deployment
+- [x] **Phase 1** — FastAPI skeleton, WebSocket endpoints, Pydantic contract, fake brain, Python ESP32 simulator
+- [ ] **Phase 2** — real LLM with tool calling
+- [ ] **Phase 3** — firmware and servos
+- [ ] **Phase 4** — articulated arm
 
 ### Hardware
 
