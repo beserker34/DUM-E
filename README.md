@@ -37,6 +37,12 @@ never reaches the hardware.
 separately so an action can be routed to the turret without broadcasting it to
 every open browser tab.
 
+**Telemetry closes the loop.** The device reports where it actually is, and the
+brain keeps the last report and hands it to the language model with every
+command. That is what makes relative commands work — "a bit more to the left"
+becomes an absolute angle computed from the current one. When the device
+disconnects, the position is forgotten rather than trusted stale.
+
 ## Stack
 
 Python · FastAPI · WebSockets · Pydantic · Gemini
@@ -71,12 +77,14 @@ python simulator.py
 Then open `http://127.0.0.1:8000` in a Chromium-based browser. The page has
 a push-to-talk mic button (hold while speaking), a text input as fallback,
 and a Spanish/English toggle. DUM-E replies in voice, the simulator prints
-the action it received, and sends telemetry back to the server.
+the action it received, and sends telemetry back to the server. Try a
+sequence like "look left" → "a bit to the right" → "a bit higher" to see
+relative moves built on the last position.
 
 ## Roadmap
 
 - [x] **Phase 1** — FastAPI skeleton, WebSocket endpoints, Pydantic contract, fake brain, Python ESP32 simulator
-- [x] **Phase 2** — real LLM with tool calling, bilingual voice client, DUM-E personality
+- [x] **Phase 2** — real LLM with tool calling, bilingual voice client, DUM-E personality, telemetry-aware relative moves
 - [ ] **Phase 3** — firmware and servos
 - [ ] **Phase 4** — articulated arm
 
