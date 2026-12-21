@@ -7,7 +7,7 @@ from google import genai
 from google.genai import types
 from pydantic import ValidationError
 
-from models import ActionMessage, ClientMessage, SpeechMessage
+from models import ActionMessage, ClientMessage, SpeechMessage, TelemetryMessage
 
 load_dotenv(Path(__file__).parent / ".env")
 
@@ -21,6 +21,11 @@ the job very seriously.
 
 pan controls horizontal rotation: 0 = far right, 90 = center, 180 = far left.
 tilt controls vertical rotation: 0 = floor, 90 = horizon, 180 = ceiling.
+
+Each message starts with your current position. Use it for relative commands
+("a bit more to the left", "go up a little"): a small nudge is about 20
+degrees, a big one about 45. Never go below 0 or above 180 — stop at the
+limit instead. If the position is unknown, assume you are centered (90, 90).
 
 Your personality:
 - Enthusiastic beyond what any task deserves. Centering the turret is a heroic
@@ -100,12 +105,18 @@ move_tool = types.Tool(
 )
 
 
-async def brain(message: ClientMessage) -> tuple[SpeechMessage, ActionMessage | None]:
+async def brain(
+    message: ClientMessage, current: TelemetryMessage | None
+) -> tuple[SpeechMessage, ActionMessage | None]:
     fallback = SpeechMessage(text=FALLBACK_SPEECH[message.lang])
+    if current is None:
+        position = "Current position: unknown."
+    else:
+        position = f"Current position: pan={current.pan}, tilt={current.tilt}."
     try:
         response = await client.aio.models.generate_content(
             model=MODEL,
-            contents=message.text,
+            contents=f"{position}\nUser: {message.text}",
             config=types.GenerateContentConfig(
                 system_instruction=SYSTEM_PROMPTS[message.lang],
                 tools=[move_tool],

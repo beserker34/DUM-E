@@ -16,6 +16,7 @@ class ConnectionManager:
     def __init__(self):
         self.clients: list[WebSocket] = []
         self.devices: list[WebSocket] = []
+        self.last_telemetry: TelemetryMessage | None = None
 
     async def connect(self, websocket: WebSocket, target_list: list[WebSocket]):
         await websocket.accept()
@@ -56,7 +57,7 @@ async def client_ws(websocket: WebSocket):
                     SpeechMessage(text="no te entendí").model_dump_json()
                 )
                 continue
-            speech, action = await brain(message)
+            speech, action = await brain(message, manager.last_telemetry)
             await websocket.send_text(speech.model_dump_json())
             if action is not None:
                 await manager.send_to_devices(action)
@@ -77,8 +78,10 @@ async def device_ws(websocket: WebSocket):
                 print(f"invalid telemetry: {e}")
                 continue
             print(f"telemetry: pan={telemetry.pan}, tilt={telemetry.tilt}")
+            manager.last_telemetry = telemetry
     except WebSocketDisconnect:
         manager.disconnect(websocket, manager.devices)
+        manager.last_telemetry = None    # a reconnecting device may not be where we last saw it
         print(f"device disconnected, {len(manager.devices)} remaining")
 
 
