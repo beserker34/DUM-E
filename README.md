@@ -3,9 +3,9 @@
 A desk assistant that listens, thinks and moves — built in stages, from a
 pan-tilt camera turret into a voice-driven articulated arm.
 
-**Status:** Phase 3 of 5 complete. The full chain runs on real hardware: a
-spoken command in the browser turns the pan servo on an ESP32-S3, and the
-board reports its position back — 2–3 s end to end.
+**Status:** Phase 4 of 5 in progress. The pan-tilt turret is assembled and
+both axes move on spoken commands, 2–3 s end to end. The board's camera now
+streams a JPEG to the brain every 2 s; the brain does not look at it yet.
 
 ## Architecture
 
@@ -16,6 +16,7 @@ board reports its position back — 2–3 s end to end.
    └───────────┘            └───────────┘            └───────────┘
       speech                  routing +                 actions
                               decisions                 telemetry
+                                                        camera frames
 ```
 
 Three pieces that fail, change and deploy independently.
@@ -24,7 +25,7 @@ One command, end to end:
 
 ```
 voice in the browser → Web Speech API → /ws/client → Gemini calls move(pan, tilt)
-→ /ws/device → PWM on GPIO 14 → servo turns → telemetry back to the brain
+→ /ws/device → PWM on GPIO 14 (pan) and 21 (tilt) → servos turn → telemetry back to the brain
 ```
 
 The brain never talks to "an ESP32" — it talks to "a device". That indirection is
@@ -57,6 +58,14 @@ leaves the turret. The brain keeps them in order and the server sends them
 one at a time, one second apart, so each servo reaches its position before
 the next command arrives. The device still receives a single absolute angle
 per message — the contract did not change.
+
+**Camera frames ride the device socket, like telemetry.** Every 2 s the board
+sends a JPEG as a *binary* WebSocket message on `/ws/device`; text messages on
+the same socket are still telemetry. The server keeps only the latest frame,
+next to the latest telemetry, and forgets both when the device disconnects.
+No new endpoint, no new registry. If frames ever need to arrive many times a
+second (face tracking), that is the point to measure whether they delay move
+commands and deserve their own channel.
 
 ## Stack
 
@@ -103,10 +112,17 @@ The firmware lives in `firmware/dume_firmware/`. Build and flash it with
 Arduino IDE 2 from Windows (board **ESP32S3 Dev Module**, core *esp32 by
 Espressif Systems* 3.3.x). Arduino IDE cannot open sketches from
 `\\wsl.localhost\`, so work on a copy under your Windows `Documents\Arduino`.
-In the board options, enable PSRAM and set Flash Size to match the N8R8 module
-(8 MB flash, 8 MB PSRAM); the camera does not start without PSRAM. Pick a
-Partition Scheme with OTA support, such as *8M with spiffs (3MB APP/1.5MB
-SPIFFS)* — anything marked "No OTA" breaks wireless updates.
+Board options for the N8R8 module (8 MB **quad** flash, 8 MB **octal** PSRAM):
+
+| Option | Value |
+|---|---|
+| Flash Mode | **QIO 80MHz** — not "OPI", which is for octal-flash modules |
+| Flash Size | 8MB (64Mb) |
+| PSRAM | **OPI PSRAM** — the camera does not start without PSRAM |
+| Partition Scheme | *8M with spiffs (3MB APP/1.5MB SPIFFS)* — anything marked "No OTA" breaks wireless updates |
+
+The camera pins are Espressif's `CAMERA_MODEL_ESP32S3_EYE` profile, the one
+Freenove's own camera examples use for this board.
 
 **Flashing.** The firmware supports over-the-air (OTA) updates: once a board
 runs it, it shows up in Arduino IDE under Tools → Port → Network ports as
@@ -114,6 +130,20 @@ runs it, it shows up in Arduino IDE under Tools → Port → Network ports as
 USB is only needed for the very first flash, or to recover a board whose
 firmware crashes before OTA starts. For a USB flash, follow
 [the USB procedure](#flashing-over-usb).
+
+OTA quirks seen so far:
+- After each OTA reboot, re-select `dume at <board-ip>` in Tools → Port before
+  the next upload. A stale selection shows up as Port `"<ip>"` without the
+  name, and the upload fails with
+  `invalid int value: '{upload.port.properties.port}'`.
+- `Unexpected response from device: '896'` after a successful upload is
+  harmless: the board reports how many bytes it has after a pause in the
+  transfer.
+- The firmware turns Wi-Fi modem sleep off and gives OTA 5 s per chunk
+  (default 1 s). With the defaults, short Wi-Fi stalls aborted uploads at a
+  few percent with `WinError 10053`.
+- The serial monitor does not work over a network port. Camera errors are sent
+  to the server as text instead and show up in its log as "invalid telemetry".
 
 Libraries: ArduinoWebsockets, ArduinoJson, ESP32Servo (WiFi ships with the core).
 
@@ -133,7 +163,8 @@ Libraries: ArduinoWebsockets, ArduinoJson, ESP32Servo (WiFi ships with the core)
    server with `fastapi dev main.py --host 0.0.0.0`.
 
 The board connects to Wi-Fi, then to the brain, reconnects on its own if the
-link drops, and sends telemetry every 2 s. Run it instead of `simulator.py`.
+link drops, and sends telemetry and a camera frame every 2 s — the server log
+shows `frame: <n> bytes`. Run it instead of `simulator.py`.
 
 ## Roadmap
 
@@ -145,7 +176,7 @@ link drops, and sends telemetry every 2 s. Run it instead of `simulator.py`.
 
 ## Hardware
 
-Freenove ESP32-S3-WROOM (N8R8) with camera · MG90S pan servo + SG90 tilt servo ·
+Freenove ESP32-S3-WROOM (N8R8) with a GC0308 camera · MG90S pan servo + SG90 tilt servo ·
 Jesverty SPS-3010S bench PSU · 1000 µF 25 V capacitor · parts printed on a
 Bambu Lab A1.
 
@@ -204,3 +235,9 @@ exceed what a USB port supplies, and it back-feeds the Jesverty's terminals.
   plate. Since OTA, this only matters for a USB flash (see above).
 - The server's address is hardcoded in the firmware and breaks when DHCP
   hands the PC a new IP.
+- The board's GC0308 sensor (Freenove documents an OV2640 or OV3660) has no
+  hardware JPEG. The firmware falls back to raw RGB565 at 640×480 and
+  compresses each frame in software with `frame2jpg()` (~14–15 KB per frame).
+  While it compresses, `loop()` handles nothing else. A sensor with hardware
+  JPEG would be used as-is, with no code change.
+- The brain does not use the camera frames yet.
