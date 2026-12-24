@@ -1,3 +1,4 @@
+import asyncio
 from pathlib import Path
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
@@ -8,6 +9,7 @@ from brain import brain
 from models import ActionMessage, ClientMessage, SpeechMessage, TelemetryMessage
 
 STATIC_DIR = Path(__file__).parent / "static"
+MOVE_PAUSE = 1.0    # seconds between chained moves, so each servo reaches its position
 
 app = FastAPI()
 
@@ -57,9 +59,11 @@ async def client_ws(websocket: WebSocket):
                     SpeechMessage(text="no te entendí").model_dump_json()
                 )
                 continue
-            speech, action = await brain(message, manager.last_telemetry)
+            speech, actions = await brain(message, manager.last_telemetry)
             await websocket.send_text(speech.model_dump_json())
-            if action is not None:
+            for i, action in enumerate(actions):
+                if i > 0:
+                    await asyncio.sleep(MOVE_PAUSE)
                 await manager.send_to_devices(action)
     except WebSocketDisconnect:
         manager.disconnect(websocket, manager.clients)

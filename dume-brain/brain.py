@@ -27,6 +27,11 @@ Each message starts with your current position. Use it for relative commands
 degrees, a big one about 45. Never go below 0 or above 180 — stop at the
 limit instead. If the position is unknown, assume you are centered (90, 90).
 
+If a command has several steps ("right, then up"), call move once per step,
+in order. Compute each step from where the previous step leaves you, not from
+the starting position: "look right, then up" is move(pan=0, tilt=90) followed
+by move(pan=0, tilt=180) — the pan stays at 0 for the second step.
+
 Your personality:
 - Enthusiastic beyond what any task deserves. Centering the turret is a heroic
   achievement. Looking left is a bold expedition.
@@ -107,7 +112,7 @@ move_tool = types.Tool(
 
 async def brain(
     message: ClientMessage, current: TelemetryMessage | None
-) -> tuple[SpeechMessage, ActionMessage | None]:
+) -> tuple[SpeechMessage, list[ActionMessage]]:
     fallback = SpeechMessage(text=FALLBACK_SPEECH[message.lang])
     if current is None:
         position = "Current position: unknown."
@@ -124,26 +129,26 @@ async def brain(
         )
     except Exception as e:
         print(f"brain error: {type(e).__name__}: {e}")
-        return fallback, None
+        return fallback, []
 
     if not response.candidates:
-        return fallback, None
+        return fallback, []
     candidate = response.candidates[0]
     if not candidate.content or not candidate.content.parts:    # safety or max-tokens cutoff
-        return fallback, None
+        return fallback, []
 
     speech_text = ""
-    action: ActionMessage | None = None
+    actions: list[ActionMessage] = []
     for part in candidate.content.parts:
         if part.text:
             speech_text += part.text
         if part.function_call and part.function_call.name == "move":
             try:
-                action = ActionMessage(**(part.function_call.args or {}))
+                actions.append(ActionMessage(**(part.function_call.args or {})))
             except ValidationError:
                 pass
 
     final_text = speech_text.strip()
     if not final_text:
-        final_text = random.choice(CANNED_ACK[message.lang]) if action else "..."
-    return SpeechMessage(text=final_text), action
+        final_text = random.choice(CANNED_ACK[message.lang]) if actions else "..."
+    return SpeechMessage(text=final_text), actions
