@@ -103,9 +103,17 @@ The firmware lives in `firmware/dume_firmware/`. Build and flash it with
 Arduino IDE 2 from Windows (board **ESP32S3 Dev Module**, core *esp32 by
 Espressif Systems* 3.3.x). Arduino IDE cannot open sketches from
 `\\wsl.localhost\`, so work on a copy under your Windows `Documents\Arduino`.
-Flashing needs USB: switch the bench supply off first (see [Power](#power)).
 In the board options, enable PSRAM and set Flash Size to match the N8R8 module
-(8 MB flash, 8 MB PSRAM); the camera does not start without PSRAM.
+(8 MB flash, 8 MB PSRAM); the camera does not start without PSRAM. Pick a
+Partition Scheme with OTA support, such as *8M with spiffs (3MB APP/1.5MB
+SPIFFS)* — anything marked "No OTA" breaks wireless updates.
+
+**Flashing.** The firmware supports over-the-air (OTA) updates: once a board
+runs it, it shows up in Arduino IDE under Tools → Port → Network ports as
+`dume at <board-ip>`, and uploads go over Wi-Fi after asking for `OTA_PASS`.
+USB is only needed for the very first flash, or to recover a board whose
+firmware crashes before OTA starts. For a USB flash, follow
+[the USB procedure](#flashing-over-usb).
 
 Libraries: ArduinoWebsockets, ArduinoJson, ESP32Servo (WiFi ships with the core).
 
@@ -114,7 +122,11 @@ Libraries: ArduinoWebsockets, ArduinoJson, ESP32Servo (WiFi ships with the core)
    ```cpp
    #define WIFI_SSID "your_network"
    #define WIFI_PASS "your_password"
+   #define OTA_PASS  "choose_an_ota_password"
    ```
+   Keep `OTA_PASS` to plain ASCII letters, digits, `-` and `_`: quotes,
+   backslashes or accented characters can make the password the board stores
+   differ from the one you type, and OTA authentication fails.
 2. Set `WS_URL` in the sketch to your PC's LAN IP: `ws://<ip>:8000/ws/device`.
 3. Make the server reachable from the LAN. On WSL2 that means
    `networkingMode=mirrored` in `%UserProfile%\.wslconfig`, and starting the
@@ -170,11 +182,25 @@ servos.
 > its 5V pin — that puts two supplies in parallel. Never put more than 5 V on
 > the 5V pin.
 
+Switching the Jesverty off is not enough on its own: with USB plugged in, the
+board's 5V pin carries USB power *out* onto the servo rail, so the servos are
+powered from the PC's USB port (and center themselves at boot). That can
+exceed what a USB port supplies, and it back-feeds the Jesverty's terminals.
+
+#### Flashing over USB
+
+1. Unplug USB.
+2. Pull the jumper between the board's 5V pin and the +5 V rail (column 56).
+   Leave the common GND and both signal wires in place.
+3. Make sure the Jesverty is off.
+4. Plug USB in and flash. The servos stay unpowered, so the cradle can be
+   turned by hand to clear the USB-C connector.
+5. Afterwards, in this order: unplug USB → put the 5V jumper back → switch the
+   Jesverty on.
+
 ### Known limitations
 
 - With the tilt at 90°, the USB-C connector does not fit: it hits the yoke's
-  plate. To flash firmware, switch the Jesverty off and move the tilt to one
-  end of its travel. Over-the-air (OTA) updates would remove this step;
-  not implemented yet.
+  plate. Since OTA, this only matters for a USB flash (see above).
 - The server's address is hardcoded in the firmware and breaks when DHCP
   hands the PC a new IP.
