@@ -51,6 +51,13 @@ command. That is what makes relative commands work — "a bit more to the left"
 becomes an absolute angle computed from the current one. When the device
 disconnects, the position is forgotten rather than trusted stale.
 
+**Chained moves are paced by the server.** "Look right, then up" makes the
+model emit one `move` per step, each computed from where the previous step
+leaves the turret. The brain keeps them in order and the server sends them
+one at a time, one second apart, so each servo reaches its position before
+the next command arrives. The device still receives a single absolute angle
+per message — the contract did not change.
+
 ## Stack
 
 Python · FastAPI · WebSockets · Pydantic · Gemini · ESP32-S3 (Arduino C++)
@@ -87,7 +94,8 @@ a push-to-talk mic button (hold while speaking), a text input as fallback,
 and a Spanish/English toggle. DUM-E replies in voice, the simulator prints
 the action it received, and sends telemetry back to the server. Try a
 sequence like "look left" → "a bit to the right" → "a bit higher" to see
-relative moves built on the last position.
+relative moves built on the last position, or "look right, then up" to see
+two moves run one after the other.
 
 ### With the real board
 
