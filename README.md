@@ -96,6 +96,8 @@ Arduino IDE 2 from Windows (board **ESP32S3 Dev Module**, core *esp32 by
 Espressif Systems* 3.3.x). Arduino IDE cannot open sketches from
 `\\wsl.localhost\`, so work on a copy under your Windows `Documents\Arduino`.
 Flashing needs USB: switch the bench supply off first (see [Power](#power)).
+In the board options, enable PSRAM and set Flash Size to match the N8R8 module
+(8 MB flash, 8 MB PSRAM); the camera does not start without PSRAM.
 
 Libraries: ArduinoWebsockets, ArduinoJson, ESP32Servo (WiFi ships with the core).
 
@@ -168,5 +170,3 @@ servos.
   not implemented yet.
 - The server's address is hardcoded in the firmware and breaks when DHCP
   hands the PC a new IP.
-- The camera needs PSRAM enabled and the flash size set to match the N8R8
-  module in Arduino IDE; neither is configured yet.
