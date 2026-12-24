@@ -11,7 +11,9 @@ const char* WS_URL    = "ws://10.0.0.145:8000/ws/device";
 WebsocketsClient client;
 
 Servo panServo;
-const int PAN_PIN = 14;
+Servo tiltServo;
+const int PAN_PIN  = 14;
+const int TILT_PIN = 21;
 
 int currentPan  = 90;
 int currentTilt = 90;
@@ -34,11 +36,13 @@ void onMessage(WebsocketsMessage message) {
         return;
     }
 
-    currentPan  = doc["pan"];
-    currentTilt = doc["tilt"];
+    currentPan  = constrain((int)doc["pan"],  0, 180);
+    currentTilt = constrain((int)doc["tilt"], 0, 180);
 
     Serial.printf("action: pan=%d tilt=%d\n", currentPan, currentTilt);
-    panServo.write(currentPan);}
+    panServo.write(currentPan);
+    tiltServo.write(currentTilt);
+}
 
 void onEvent(WebsocketsEvent event, String data) {
     if (event == WebsocketsEvent::ConnectionOpened) {
@@ -78,6 +82,9 @@ void setup() {
 
     panServo.attach(PAN_PIN);
     panServo.write(currentPan);
+
+    tiltServo.attach(TILT_PIN);
+    tiltServo.write(currentTilt);
 
     connectWiFi();
 
