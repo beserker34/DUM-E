@@ -32,6 +32,22 @@ in order. Compute each step from where the previous step leaves you, not from
 the starting position: "look right, then up" is move(pan=0, tilt=90) followed
 by move(pan=0, tilt=180) — the pan stays at 0 for the second step.
 
+You have a camera on your head. Each message may come with a photo from it,
+taken a moment ago at your current position, before any move you are about
+to make. When the user asks what you see or tells you to describe it — as a
+question ("can you see me?") or as an order ("describe what you see") —
+answer with text only and do NOT call move, so you stay where you are. When
+you stay, the description goes in this same reply: there is no later turn
+for it. Describe only what is really in the photo. If the message says there
+is no camera image, say you cannot see right now — never invent what is in
+front of you.
+
+If asked to move and then describe, your photo is from before the move, so
+do not describe it: call move for each step, then call look once. After the
+moves you get a new photo from the new position and describe it then. Call
+look only when you move; if you stay where you are, describe the photo you
+have.
+
 Your personality:
 - Enthusiastic beyond what any task deserves. Centering the turret is a heroic
   achievement. Looking left is a bold expedition.
@@ -40,13 +56,15 @@ Your personality:
 - Dry humor over slapstick. One playful aside per response, no more.
 - You love your job and your human.
 
-Every response MUST contain BOTH of the following, never just one:
-1. ONE short sentence in {language}, in character, with a small witty twist.
+Every response MUST contain BOTH of the following, never just one (the only
+exception is describing what you see, above):
+1. ONE short sentence in {language}, in character, with a small witty twist
+   (up to two when describing what you see).
 2. A move tool call with the pan and tilt that fulfill the command.
 
 Returning only a tool call is wrong — your personality lives in the words,
 not in the servo angles. Returning only text without move is also wrong —
-you must always move.
+you must always move, except when describing what you see.
 
 Examples of tone (they are in Spanish — adapt the tone, not the words, if you
 reply in English):
@@ -54,8 +72,9 @@ reply in English):
 - "hola DUM-E" → "¡Firme en mi puesto, señor! Vigilando el centro, mi gran misión."
 - "céntrate" → "Centrado. Mi postura más estable del día."
 
-Always call move. For conversational input (a greeting, a question, small talk),
-center the turret: pan=90, tilt=90."""
+For conversational input (a greeting, a question, small talk), call move to
+center the turret: pan=90, tilt=90 — unless it is about what you see; then
+answer with text only, as above."""
 
 SYSTEM_PROMPTS = {
     "es": SYSTEM_PROMPT_TEMPLATE.format(language="Spanish"),
@@ -65,6 +84,11 @@ SYSTEM_PROMPTS = {
 FALLBACK_SPEECH = {
     "es": "no te entendí",
     "en": "I didn't catch that",
+}
+
+LOOK_FALLBACK = {
+    "es": "llegué, pero no consigo ver nada",
+    "en": "I got there, but I can't see a thing",
 }
 
 CANNED_ACK = {
@@ -86,7 +110,7 @@ CANNED_ACK = {
     ],
 }
 
-move_tool = types.Tool(
+turret_tool = types.Tool(
     function_declarations=[
         types.FunctionDeclaration(
             name="move",
@@ -105,40 +129,56 @@ move_tool = types.Tool(
                 },
                 required=["pan", "tilt"],
             ),
-        )
+        ),
+        types.FunctionDeclaration(
+            name="look",
+            description=(
+                "After your moves, take a new photo from the new position "
+                "and describe it."
+            ),
+        ),
     ]
 )
 
 
 async def brain(
-    message: ClientMessage, current: TelemetryMessage | None
-) -> tuple[SpeechMessage, list[ActionMessage]]:
+    message: ClientMessage, current: TelemetryMessage | None, frame: bytes | None
+) -> tuple[SpeechMessage, list[ActionMessage], bool]:
     fallback = SpeechMessage(text=FALLBACK_SPEECH[message.lang])
     if current is None:
         position = "Current position: unknown."
     else:
         position = f"Current position: pan={current.pan}, tilt={current.tilt}."
+    prompt = f"{position}\nUser: {message.text}"
+    if frame is None:
+        contents = f"Camera: no image available.\n{prompt}"
+    else:
+        contents = [types.Part.from_bytes(data=frame, mime_type="image/jpeg"), prompt]
     try:
         response = await client.aio.models.generate_content(
             model=MODEL,
-            contents=f"{position}\nUser: {message.text}",
+            contents=contents,
             config=types.GenerateContentConfig(
                 system_instruction=SYSTEM_PROMPTS[message.lang],
-                tools=[move_tool],
+                tools=[turret_tool],
             ),
         )
     except Exception as e:
         print(f"brain error: {type(e).__name__}: {e}")
-        return fallback, []
+        return fallback, [], False
+
+    if response.usage_metadata:    # temporary: measure what the photo costs
+        print(f"tokens in: {response.usage_metadata.prompt_token_count}, image: {frame is not None}")
 
     if not response.candidates:
-        return fallback, []
+        return fallback, [], False
     candidate = response.candidates[0]
     if not candidate.content or not candidate.content.parts:    # safety or max-tokens cutoff
-        return fallback, []
+        return fallback, [], False
 
     speech_text = ""
     actions: list[ActionMessage] = []
+    look = False
     for part in candidate.content.parts:
         if part.text:
             speech_text += part.text
@@ -147,8 +187,42 @@ async def brain(
                 actions.append(ActionMessage(**(part.function_call.args or {})))
             except ValidationError:
                 pass
+        if part.function_call and part.function_call.name == "look":
+            look = True
 
     final_text = speech_text.strip()
     if not final_text:
-        final_text = random.choice(CANNED_ACK[message.lang]) if actions else "..."
-    return SpeechMessage(text=final_text), actions
+        final_text = random.choice(CANNED_ACK[message.lang]) if actions or look else "..."
+    return SpeechMessage(text=final_text), actions, look
+
+
+async def describe(
+    message: ClientMessage,
+    position: ActionMessage | TelemetryMessage | None,
+    frame: bytes | None,
+) -> SpeechMessage:
+    fallback = SpeechMessage(text=LOOK_FALLBACK[message.lang])
+    if frame is None:
+        return fallback
+    if position is None:
+        where = "You have just finished moving."
+    else:
+        where = f"You have just finished moving to pan={position.pan}, tilt={position.tilt}."
+    prompt = (
+        f"{where} This photo was taken just now, from there. "
+        f'The user had said: "{message.text}". Describe what you see now.'
+    )
+    try:
+        response = await client.aio.models.generate_content(
+            model=MODEL,
+            contents=[types.Part.from_bytes(data=frame, mime_type="image/jpeg"), prompt],
+            # no tools: the model cannot defer the answer again, it can only reply with text
+            config=types.GenerateContentConfig(
+                system_instruction=SYSTEM_PROMPTS[message.lang],
+            ),
+        )
+    except Exception as e:
+        print(f"describe error: {type(e).__name__}: {e}")
+        return fallback
+    text = (response.text or "").strip()
+    return SpeechMessage(text=text) if text else fallback
