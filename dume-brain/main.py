@@ -19,6 +19,7 @@ class ConnectionManager:
         self.clients: list[WebSocket] = []
         self.devices: list[WebSocket] = []
         self.last_telemetry: TelemetryMessage | None = None
+        self.last_frame: bytes | None = None    # latest JPEG from the device camera
 
     async def connect(self, websocket: WebSocket, target_list: list[WebSocket]):
         await websocket.accept()
@@ -75,7 +76,14 @@ async def device_ws(websocket: WebSocket):
     await manager.connect(websocket, manager.devices)
     try:
         while True:
-            raw = await websocket.receive_text()
+            message = await websocket.receive()    # text (telemetry) or bytes (camera frame)
+            if message["type"] == "websocket.disconnect":
+                raise WebSocketDisconnect(message.get("code", 1000))
+            if message.get("bytes") is not None:
+                manager.last_frame = message["bytes"]
+                print(f"frame: {len(manager.last_frame)} bytes")
+                continue
+            raw = message.get("text") or ""
             try:
                 telemetry = TelemetryMessage.model_validate_json(raw)
             except ValidationError as e:
@@ -86,6 +94,7 @@ async def device_ws(websocket: WebSocket):
     except WebSocketDisconnect:
         manager.disconnect(websocket, manager.devices)
         manager.last_telemetry = None    # a reconnecting device may not be where we last saw it
+        manager.last_frame = None
         print(f"device disconnected, {len(manager.devices)} remaining")
 
 
