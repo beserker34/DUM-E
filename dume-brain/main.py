@@ -106,6 +106,8 @@ async def client_ws(websocket: WebSocket):
 @app.websocket("/ws/device")
 async def device_ws(websocket: WebSocket):
     await manager.connect(websocket, manager.devices)
+    manager.last_telemetry = None    # a new connection may be a rebooted board, re-centered
+    manager.last_frame = None
     try:
         while True:
             message = await websocket.receive()    # text (telemetry) or bytes (camera frame)
@@ -126,8 +128,9 @@ async def device_ws(websocket: WebSocket):
             manager.last_telemetry = telemetry
     except WebSocketDisconnect:
         manager.disconnect(websocket, manager.devices)
-        manager.last_telemetry = None    # a reconnecting device may not be where we last saw it
-        manager.last_frame = None
+        if not manager.devices:    # a stale socket closing late must not wipe the live device's state
+            manager.last_telemetry = None
+            manager.last_frame = None
         print(f"device disconnected, {len(manager.devices)} remaining")
 
 
