@@ -1,4 +1,5 @@
 #include <WiFi.h>
+#include <ArduinoOTA.h>
 #include <ArduinoWebsockets.h>
 #include <ArduinoJson.h>
 #include "secrets.h"
@@ -76,6 +77,18 @@ void connectWiFi() {
     Serial.println(WiFi.localIP());
 }
 
+void setupOTA() {
+    ArduinoOTA.setHostname("dume");
+    ArduinoOTA.setPassword(OTA_PASS);
+
+    ArduinoOTA.onStart([]() { Serial.println("ota: start"); });
+    ArduinoOTA.onEnd([]() { Serial.println("ota: done, rebooting"); });
+    ArduinoOTA.onError([](ota_error_t error) { Serial.printf("ota: error %u\n", error); });
+
+    ArduinoOTA.begin();
+    Serial.println("ota ready");
+}
+
 void setup() {
     Serial.begin(115200);
     delay(1000);
@@ -87,6 +100,7 @@ void setup() {
     tiltServo.write(currentTilt);
 
     connectWiFi();
+    setupOTA();    // right after Wi-Fi: OTA must survive a server that is down
 
     client.onMessage(onMessage);
     client.onEvent(onEvent);
@@ -96,6 +110,8 @@ void setup() {
 }
 
 void loop() {
+    ArduinoOTA.handle();    // before the reconnect branch, so OTA works without the server
+
     if (!client.available()) {
         Serial.println("reconnecting...");
         delay(2000);
