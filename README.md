@@ -95,6 +95,7 @@ The firmware lives in `firmware/dume_firmware/`. Build and flash it with
 Arduino IDE 2 from Windows (board **ESP32S3 Dev Module**, core *esp32 by
 Espressif Systems* 3.3.x). Arduino IDE cannot open sketches from
 `\\wsl.localhost\`, so work on a copy under your Windows `Documents\Arduino`.
+Flashing needs USB: switch the bench supply off first (see [Power](#power)).
 
 Libraries: ArduinoWebsockets, ArduinoJson, ESP32Servo (WiFi ships with the core).
 
@@ -122,28 +123,50 @@ link drops, and sends telemetry every 2 s. Run it instead of `simulator.py`.
 
 ## Hardware
 
-Freenove ESP32-S3-WROOM (N8R8) on its GPIO extension board · MG90S metal-gear
-servos · Jesverty SPS-3010S bench PSU · chassis printed on a Bambu Lab A1.
+Freenove ESP32-S3-WROOM (N8R8) with camera · MG90S pan servo + SG90 tilt servo ·
+Jesverty SPS-3010S bench PSU · 1000 µF 25 V capacitor · parts printed on a
+Bambu Lab A1.
 
-Current wiring (pan axis only):
+### Mechanics
 
-| Servo wire | Goes to |
+- **Base** — holds the MG90S pan servo.
+- **Tilt yoke v2** — sits on the pan servo's horn; a 30 mm arm with a
+  channel for the tilt servo's cable carries the SG90 tilt servo.
+- **Cradle** — carries the Freenove board with its camera. The tilt horn is
+  tied to the cradle with two cable ties plus the center screw.
+
+The printed parts are modelled in CadQuery; sources, STL and STEP files are in
+[`cad/`](cad/).
+
+### Wiring (breadboard)
+
+| Rail | What connects there |
 |---|---|
-| signal (orange) | GPIO 14 |
-| V+ (red) | 5V pin on the extension board (straight from USB) |
-| GND (brown) | GND on the extension board |
+| Column 56 — +5 V servos | Jesverty (+), red wires of both servos, capacitor (+) leg, board's 5V pin |
+| Column 59 — common GND | Jesverty (−), brown wires of both servos, capacitor (−) leg, board's GND |
 
-Running a servo from USB power is only safe for **one servo with no load**.
-An MG90S draws about 10 mA idle, 120–250 mA moving and 700–1500 mA stalled.
-Before the servo carries any weight, it moves to the bench supply (5 V,
-current limit 1 A) with a 1000 µF capacitor across the rails, and the supply's
-ground is tied to the board's ground.
+| Signal | Pin |
+|---|---|
+| pan | GPIO 14 |
+| tilt | GPIO 21 |
+
+### Power
+
+The Jesverty SPS-3010S bench supply runs at **5.00 V with a 1.50 A current
+limit**. The board is powered through its 5V pin from the same line as the
+servos.
+
+> **Warning:** do not plug USB into the board while the Jesverty is feeding
+> its 5V pin — that puts two supplies in parallel. Never put more than 5 V on
+> the 5V pin.
 
 ### Known limitations
 
+- With the tilt at 90°, the USB-C connector does not fit: it hits the yoke's
+  plate. To flash firmware, switch the Jesverty off and move the tilt to one
+  end of its travel. Over-the-air (OTA) updates would remove this step;
+  not implemented yet.
 - The server's address is hardcoded in the firmware and breaks when DHCP
   hands the PC a new IP.
-- The message contract and telemetry already carry `tilt`, but there is no
-  tilt servo yet, so the reported tilt never changes.
 - The camera needs PSRAM enabled and the flash size set to match the N8R8
   module in Arduino IDE; neither is configured yet.
