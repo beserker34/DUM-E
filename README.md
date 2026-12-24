@@ -4,8 +4,10 @@ A desk assistant that listens, thinks and moves — built in stages, from a
 pan-tilt camera turret into a voice-driven articulated arm.
 
 **Status:** Phase 4 of 5 in progress. The pan-tilt turret is assembled and
-both axes move on spoken commands, 2–3 s end to end. The board's camera now
-streams a JPEG to the brain every 2 s; the brain does not look at it yet.
+both axes move on spoken commands, 2–3 s end to end. The board's camera
+streams a JPEG to the brain every 2 s, and DUM-E answers what it sees: "what
+do you see?" describes the current view without moving, and "look up and
+tell me what you see" moves first, then describes the new view.
 
 ## Architecture
 
@@ -63,9 +65,23 @@ per message — the contract did not change.
 sends a JPEG as a *binary* WebSocket message on `/ws/device`; text messages on
 the same socket are still telemetry. The server keeps only the latest frame,
 next to the latest telemetry, and forgets both when the device disconnects.
-No new endpoint, no new registry. If frames ever need to arrive many times a
+No new socket, no new registry. If frames ever need to arrive many times a
 second (face tracking), that is the point to measure whether they delay move
-commands and deserve their own channel.
+commands and deserve their own channel. `GET /frame` serves the latest frame
+over plain HTTP, to see exactly what the brain sees.
+
+**Every command carries the latest photo; seeing after a move takes a second
+turn.** The brain attaches the latest frame to every Gemini call, so there is
+one call per command and the model decides when the image matters. Asked to
+describe without moving, it answers with text and calls no tool — the turret
+stays still because nothing is sent. Asked to move *and* describe, the photo
+it has is from before the move, so it calls `move` and then `look`. The
+server runs the moves, waits for a frame that arrived after the turret
+settled, and makes a second call with that frame and **no tools**. The reason
+for the second turn: with tool calling, a model that calls a tool tends to
+hold its words until it gets the tool's result back, and in a single call
+that result never comes — the description simply went missing. With no tools
+on offer, the second call can only answer in text.
 
 ## Stack
 
@@ -104,7 +120,8 @@ and a Spanish/English toggle. DUM-E replies in voice, the simulator prints
 the action it received, and sends telemetry back to the server. Try a
 sequence like "look left" → "a bit to the right" → "a bit higher" to see
 relative moves built on the last position, or "look right, then up" to see
-two moves run one after the other.
+two moves run one after the other. The simulator sends no camera frames, so
+asked what it sees, DUM-E says it cannot see.
 
 ### With the real board
 
@@ -164,7 +181,9 @@ Libraries: ArduinoWebsockets, ArduinoJson, ESP32Servo (WiFi ships with the core)
 
 The board connects to Wi-Fi, then to the brain, reconnects on its own if the
 link drops, and sends telemetry and a camera frame every 2 s — the server log
-shows `frame: <n> bytes`. Run it instead of `simulator.py`.
+shows `frame: <n> bytes`. Run it instead of `simulator.py`. Open
+`http://127.0.0.1:8000/frame` to see the latest frame (reload for a new one),
+then ask "what do you see?" or "look at the ceiling and tell me what you see".
 
 ## Roadmap
 
@@ -240,4 +259,11 @@ exceed what a USB port supplies, and it back-feeds the Jesverty's terminals.
   compresses each frame in software with `frame2jpg()` (~14–15 KB per frame).
   While it compresses, `loop()` handles nothing else. A sensor with hardware
   JPEG would be used as-is, with no code change.
-- The brain does not use the camera frames yet.
+- The camera image is mirrored. Descriptions do not care; face tracking will
+  have to flip the direction it turns.
+- DUM-E looks once, after all the moves of a command: "look right and
+  describe, then left and describe" only describes the left.
+- Every command sends a photo to Gemini, so plain moves pay for image tokens
+  too.
+- `GET /frame` has no authentication: anyone on the LAN can see the camera.
+  The WebSocket endpoints are just as open.
