@@ -12,6 +12,7 @@ from models import ActionMessage, ClientMessage, SpeechMessage, TelemetryMessage
 load_dotenv(Path(__file__).parent / ".env")
 
 MODEL = "gemini-4-neon"
+HISTORY_TURNS = 15    # exchanges (user + DUM-E) remembered; every call resends them all
 
 client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
 
@@ -47,6 +48,13 @@ do not describe it: call move for each step, then call look once. After the
 moves you get a new photo from the new position and describe it then. Call
 look only when you move; if you stay where you are, describe the photo you
 have.
+
+Earlier turns of this conversation come before the latest message, as text
+only: you only have the photo of the latest message, and what you saw before
+you know only from what you said. Use them for follow-ups like "do it
+again", "go back to where you were" or "what did I ask you?". Each earlier
+message shows where you were at that moment; where you are now is always the
+position in the latest message.
 
 Your personality:
 - Enthusiastic beyond what any task deserves. Centering the turret is a heroic
@@ -141,19 +149,43 @@ turret_tool = types.Tool(
 )
 
 
-async def brain(
-    message: ClientMessage, current: TelemetryMessage | None, frame: bytes | None
-) -> tuple[SpeechMessage, list[ActionMessage], bool]:
-    fallback = SpeechMessage(text=FALLBACK_SPEECH[message.lang])
+def user_text(message: ClientMessage, current: TelemetryMessage | None) -> str:
     if current is None:
         position = "Current position: unknown."
     else:
         position = f"Current position: pan={current.pan}, tilt={current.tilt}."
-    prompt = f"{position}\nUser: {message.text}"
+    return f"{position}\nUser: {message.text}"
+
+
+def remember(
+    history: list[types.Content],
+    message: ClientMessage,
+    current: TelemetryMessage | None,
+    reply: str,
+):
+    history.append(
+        types.Content(role="user", parts=[types.Part.from_text(text=user_text(message, current))])
+    )
+    history.append(types.Content(role="model", parts=[types.Part.from_text(text=reply)]))
+    del history[: -2 * HISTORY_TURNS]    # keep the newest exchanges, drop the oldest
+
+
+async def brain(
+    message: ClientMessage,
+    current: TelemetryMessage | None,
+    frame: bytes | None,
+    history: list[types.Content],
+) -> tuple[SpeechMessage, list[ActionMessage], bool]:
+    fallback = SpeechMessage(text=FALLBACK_SPEECH[message.lang])
+    prompt = user_text(message, current)
     if frame is None:
-        contents = f"Camera: no image available.\n{prompt}"
+        parts = [types.Part.from_text(text=f"Camera: no image available.\n{prompt}")]
     else:
-        contents = [types.Part.from_bytes(data=frame, mime_type="image/jpeg"), prompt]
+        parts = [
+            types.Part.from_bytes(data=frame, mime_type="image/jpeg"),
+            types.Part.from_text(text=prompt),
+        ]
+    contents = [*history, types.Content(role="user", parts=parts)]
     try:
         response = await client.aio.models.generate_content(
             model=MODEL,
@@ -200,6 +232,7 @@ async def describe(
     message: ClientMessage,
     position: ActionMessage | TelemetryMessage | None,
     frame: bytes | None,
+    history: list[types.Content],
 ) -> SpeechMessage:
     fallback = SpeechMessage(text=LOOK_FALLBACK[message.lang])
     if frame is None:
@@ -215,7 +248,16 @@ async def describe(
     try:
         response = await client.aio.models.generate_content(
             model=MODEL,
-            contents=[types.Part.from_bytes(data=frame, mime_type="image/jpeg"), prompt],
+            contents=[
+                *history,
+                types.Content(
+                    role="user",
+                    parts=[
+                        types.Part.from_bytes(data=frame, mime_type="image/jpeg"),
+                        types.Part.from_text(text=prompt),
+                    ],
+                ),
+            ],
             # no tools: the model cannot defer the answer again, it can only reply with text
             config=types.GenerateContentConfig(
                 system_instruction=SYSTEM_PROMPTS[message.lang],

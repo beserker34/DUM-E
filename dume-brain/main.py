@@ -6,7 +6,7 @@ from fastapi import FastAPI, Response, WebSocket, WebSocketDisconnect
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 
-from brain import brain, describe
+from brain import brain, describe, remember
 from models import ActionMessage, ClientMessage, SpeechMessage, TelemetryMessage
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -74,6 +74,7 @@ def latest_frame():
 @app.websocket("/ws/client")
 async def client_ws(websocket: WebSocket):
     await manager.connect(websocket, manager.clients)
+    history = []    # this tab's conversation, text only; brain.remember() fills it
     try:
         while True:
             raw = await websocket.receive_text()
@@ -84,10 +85,10 @@ async def client_ws(websocket: WebSocket):
                     SpeechMessage(text="no te entendí").model_dump_json()
                 )
                 continue
-            speech, actions, look = await brain(
-                message, manager.last_telemetry, manager.last_frame
-            )
+            current = manager.last_telemetry
+            speech, actions, look = await brain(message, current, manager.last_frame, history)
             await websocket.send_text(speech.model_dump_json())
+            reply = speech.text
             for i, action in enumerate(actions):
                 if i > 0:
                     await asyncio.sleep(MOVE_PAUSE)
@@ -96,8 +97,10 @@ async def client_ws(websocket: WebSocket):
                 frame = await wait_for_fresh_frame()
                 # telemetry lags up to 2 s behind a move; the last command is where we are
                 position = actions[-1] if actions else manager.last_telemetry
-                description = await describe(message, position, frame)
+                description = await describe(message, position, frame, history)
                 await websocket.send_text(description.model_dump_json())
+                reply = f"{reply} {description.text}"
+            remember(history, message, current, reply)
     except WebSocketDisconnect:
         manager.disconnect(websocket, manager.clients)
         print(f"client disconnected, {len(manager.clients)} remaining")
