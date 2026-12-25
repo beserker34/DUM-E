@@ -7,7 +7,9 @@ pan-tilt camera turret into a voice-driven articulated arm.
 both axes move on spoken commands, 2–3 s end to end. The board's camera
 streams a JPEG to the brain every 2 s, and DUM-E answers what it sees: "what
 do you see?" describes the current view without moving, and "look up and
-tell me what you see" moves first, then describes the new view.
+tell me what you see" moves first, then describes the new view. It remembers
+the last 15 exchanges of a conversation, so "do it again" or "go back to
+where you were" work.
 
 ## Architecture
 
@@ -51,8 +53,10 @@ every open browser tab.
 **Telemetry closes the loop.** The device reports where it actually is, and the
 brain keeps the last report and hands it to the language model with every
 command. That is what makes relative commands work — "a bit more to the left"
-becomes an absolute angle computed from the current one. When the device
-disconnects, the position is forgotten rather than trusted stale.
+becomes an absolute angle computed from the current one. When a device
+connects (it may have just rebooted and re-centered) or the last one
+disconnects, the position is forgotten rather than trusted stale. A stale
+socket that closes late never wipes the live device's state.
 
 **Chained moves are paced by the server.** "Look right, then up" makes the
 model emit one `move` per step, each computed from where the previous step
@@ -64,7 +68,7 @@ per message — the contract did not change.
 **Camera frames ride the device socket, like telemetry.** Every 2 s the board
 sends a JPEG as a *binary* WebSocket message on `/ws/device`; text messages on
 the same socket are still telemetry. The server keeps only the latest frame,
-next to the latest telemetry, and forgets both when the device disconnects.
+next to the latest telemetry, and forgets both under the same rules.
 No new socket, no new registry. If frames ever need to arrive many times a
 second (face tracking), that is the point to measure whether they delay move
 commands and deserve their own channel. `GET /frame` serves the latest frame
@@ -82,6 +86,16 @@ for the second turn: with tool calling, a model that calls a tool tends to
 hold its words until it gets the tool's result back, and in a single call
 that result never comes — the description simply went missing. With no tools
 on offer, the second call can only answer in text.
+
+**Memory is the conversation, resent every call.** The model remembers
+nothing by itself, so each browser connection keeps its last 15 exchanges
+and sends them before the new command. Old turns are text only — only the
+current turn carries a photo, since photos are the expensive part; what DUM-E
+saw earlier it knows from what it said. Moves are recorded as the position
+on the user's side of each turn ("Current position: pan=0, tilt=90. User:
+…"), the same shape as the live command, and never as notes inside DUM-E's
+replies: the model copies the style of its own earlier replies, and the
+browser would read those notes aloud.
 
 ## Stack
 
@@ -120,8 +134,9 @@ and a Spanish/English toggle. DUM-E replies in voice, the simulator prints
 the action it received, and sends telemetry back to the server. Try a
 sequence like "look left" → "a bit to the right" → "a bit higher" to see
 relative moves built on the last position, or "look right, then up" to see
-two moves run one after the other. The simulator sends no camera frames, so
-asked what it sees, DUM-E says it cannot see.
+two moves run one after the other. Then "go back to where you were" or "what
+did I ask you?" to see the conversation memory. The simulator sends no
+camera frames, so asked what it sees, DUM-E says it cannot see.
 
 ### With the real board
 
@@ -267,3 +282,8 @@ exceed what a USB port supplies, and it back-feeds the Jesverty's terminals.
   too.
 - `GET /frame` has no authentication: anyone on the LAN can see the camera.
   The WebSocket endpoints are just as open.
+- Memory lives as long as the browser's connection. Reloading the page, or
+  `fastapi dev` restarting the server after a code change, starts the
+  conversation from zero.
+- Every call resends the remembered exchanges, so a long conversation costs
+  more tokens per command than a fresh one (bounded at 15 exchanges).
